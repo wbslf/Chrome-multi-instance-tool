@@ -15,6 +15,7 @@ Cookie / localStorage / IndexedDB / 缓存 / 登录态在窗口之间完全隔�
 """
 from __future__ import annotations
 
+import ctypes
 import glob
 import json
 import math
@@ -391,10 +392,116 @@ def _ps_exe():
     return "powershell"
 
 
+# ---- 进程信息读取：直接用 Win32 API（ctypes），不依赖外部命令 ----
+# 之前靠 PowerShell 查询进程命令行，一旦子进程创建被系统拒绝（错误码 5），
+# 检测就会失败并退化成“从 session-0 开始分配”，导致新窗口挤进已有会话。
+# 这里改为纯 API 读取：EnumProcesses + NtQueryInformationProcess(ProcessCommandLineInformation)
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [
+        ("Length", ctypes.c_ushort),
+        ("MaximumLength", ctypes.c_ushort),
+        ("Buffer", ctypes.c_void_p),
+    ]
+
+
+def _win32_pids():
+    """枚举所有进程 PID；失败返回 None。"""
+    try:
+        arr = (ctypes.c_uint32 * 4096)()
+        needed = ctypes.c_uint32(0)
+        if not ctypes.windll.psapi.EnumProcesses(
+            arr, ctypes.sizeof(arr), ctypes.byref(needed)
+        ):
+            return None
+        n = needed.value // ctypes.sizeof(ctypes.c_uint32)
+        return list(arr[:n])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _win32_cmdline(pid):
+    """读取指定进程的命令行；读不到返回 ""。"""
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.OpenProcess.restype = ctypes.c_void_p
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_string_buffer(8192)
+            ret = ctypes.c_ulong(0)
+            ntdll = ctypes.windll.ntdll
+            ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+            # 60 = ProcessCommandLineInformation（Win 8.1+）
+            status = ntdll.NtQueryInformationProcess(
+                ctypes.c_void_p(h), ctypes.c_ulong(60), buf,
+                ctypes.c_ulong(ctypes.sizeof(buf)), ctypes.byref(ret),
+            )
+            if status != 0:
+                return ""
+            us = _UNICODE_STRING.from_buffer(buf)
+            if not us.Buffer or not us.Length:
+                return ""
+            return ctypes.wstring_at(us.Buffer, us.Length // 2)
+        finally:
+            k32.CloseHandle(ctypes.c_void_p(h))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _visible_window_pids():
+    """当前有可见顶层窗口的进程 PID 集合；失败返回 None。"""
+    try:
+        user32 = ctypes.windll.user32
+        pids = set()
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def _cb(hwnd, _lparam):
+            if user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+                pid = ctypes.c_uint32(0)
+                user32.GetWindowThreadProcessId(
+                    ctypes.c_void_p(hwnd), ctypes.byref(pid)
+                )
+                if pid.value:
+                    pids.add(int(pid.value))
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(_cb), 0)
+        return pids
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _slot_of_dir(d):
+    """把 `...\\persist\\session-N` 归一化路径解析成序号 N；不是 persist 槽位返回 None。"""
+    nd = _norm_dir(d)
+    root = _norm_dir(PERSIST_ROOT)
+    if nd.startswith(root + os.sep):
+        name = nd[len(root) + 1:]
+        m = re.fullmatch(r"session-(\d+)", name)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _dir_from_cmdline(cl):
+    m = re.search(r"--user-data-dir=\"?([^\"\s]+)", cl or "", re.I)
+    return m.group(1) if m else ""
+
+
 def used_user_data_dirs():
-    """返回当前仍被占用的 --user-data-dir 集合（小写归一化路径）。检测失败返回空集合。"""
+    """返回当前仍被占用的 --user-data-dir 集合（归一化路径）。"""
     if os.name != "nt":
         return set()
+    pids = _win32_pids()
+    if pids:
+        dirs = set()
+        for pid in pids:
+            d = _dir_from_cmdline(_win32_cmdline(pid))
+            if d:
+                dirs.add(_norm_dir(d))
+        return dirs
+    # 退回 PowerShell（旧路径，可能被系统限制）
     ps = (
         "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--user-data-dir*' } "
         "| ForEach-Object { $_.CommandLine }"
@@ -403,21 +510,40 @@ def used_user_data_dirs():
     used = set()
     if r.returncode == 0:
         for line in (r.stdout or "").splitlines():
-            m = re.search(r"--user-data-dir=\"?([^\"\s]+)", line, re.I)
-            if m:
-                used.add(_norm_dir(m.group(1)))
+            d = _dir_from_cmdline(line)
+            if d:
+                used.add(_norm_dir(d))
     return used
 
 
 def persist_open_slots():
-    """返回当前仍有「可见窗口」的保留登录态会话序号集合。
+    """返回当前仍有「可见窗口」的保留登录态会话序号集合；检测失败返回 None。
 
     - 有可见窗口的槽位：真正在用 → 新启动要跳过，不能再塞进去（否则新窗口会并进同一个会话）。
     - 只剩后台进程（窗口已关）的槽位：视为空闲，可复用（登录态不丢）。
-    检测失败（PowerShell 不可用等）返回 None，调用方退回“按进程占用判断”。
     """
     if os.name != "nt":
         return None
+    pids = _visible_window_pids()
+    if pids:
+        slots = set()
+        readable = 0
+        for pid in pids:
+            cl = _win32_cmdline(pid)
+            if not cl:
+                continue
+            readable += 1
+            d = _dir_from_cmdline(cl)
+            if d:
+                s = _slot_of_dir(d)
+                if s is not None:
+                    slots.add(s)
+        if readable > 0:
+            return slots
+        log("persist_open_slots: 无法读取窗口进程命令行，尝试退回 PowerShell")
+    else:
+        log("persist_open_slots: 无法枚举可见窗口，尝试退回 PowerShell")
+    # 退回 PowerShell 查询
     ps = (
         "$w = Get-Process chrome -ErrorAction SilentlyContinue "
         "| Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.Id }; "
@@ -429,18 +555,13 @@ def persist_open_slots():
     if r.returncode != 0:
         log(f"persist_open_slots failed: rc={r.returncode} err={(r.stderr or '')[:200]!r}")
         return None
-    root = _norm_dir(PERSIST_ROOT)
     slots = set()
     for line in (r.stdout or "").splitlines():
-        m = re.search(r"--user-data-dir=\"?([^\"\s]+)", line, re.I)
-        if not m:
-            continue
-        d = _norm_dir(m.group(1))
-        if d.startswith(root + os.sep):
-            name = d[len(root) + 1:]
-            mm = re.fullmatch(r"session-(\d+)", name)
-            if mm:
-                slots.add(int(mm.group(1)))
+        d = _dir_from_cmdline(line)
+        if d:
+            s = _slot_of_dir(d)
+            if s is not None:
+                slots.add(s)
     return slots
 
 
@@ -558,9 +679,13 @@ def launch_persist(count, url, browser, tile, screen_w, screen_h):
     # 这样：关窗重开会回到原账号；窗口开着再点启动会追加到新槽位，不会全挤进 session-0。
     open_slots = persist_open_slots()
     if open_slots is None:
-        # 检测失败时退回保守策略：按进程占用判断
-        log("persist_open_slots unavailable -> fallback to process-occupied check")
-        open_slots = {i for i in range(500) if _norm_dir(persist_session_dir(i)) in used}
+        # 兜底：拿不到“谁开着窗口”时，把「有进程占用」和「已存在的槽位」都当作在用，
+        # 宁可新开一个全新槽位，也不能把新窗口塞进别人的会话（session-0）。
+        log("persist_open_slots unavailable -> fallback: skip occupied + existing slots")
+        open_slots = set()
+        for i in range(500):
+            if _norm_dir(persist_session_dir(i)) in used or persist_session_dir(i).is_dir():
+                open_slots.add(i)
     indices = []
     i = 0
     while len(indices) < count and i < 1000:
