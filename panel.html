@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Chrome 多开 · 隔离控制台</title>
+<style>
+  :root {
+    --bg: #f2f4f9;
+    --card: #ffffff;
+    --ink: #151824;
+    --ink-2: #5a6175;
+    --ink-3: #8f96aa;
+    --line: #e7eaf2;
+    --line-soft: #eff1f7;
+    --accent: #4c5bd4;
+    --accent-deep: #3e4cc0;
+    --accent-soft: #f0f2ff;
+    --ok: #0d9b6c;
+    --ok-bg: #e5f6ef;
+    --bad: #d92d20;
+    --bad-bg: #fdecea;
+    --warn: #b45309;
+    --warn-bg: #fef3c7;
+    --radius: 18px;
+    --shadow: 0 1px 2px rgba(21, 24, 36, .04), 0 14px 40px -24px rgba(21, 24, 36, .25);
+    --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+    --sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--sans);
+    color: var(--ink);
+    background: var(--bg);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+      radial-gradient(720px 320px at 12% -8%, rgba(92, 107, 255, .16), transparent 70%),
+      radial-gradient(640px 300px at 92% -12%, rgba(255, 176, 102, .14), transparent 70%),
+      var(--bg);
+  }
+
+  .wrap { max-width: 900px; margin: 0 auto; padding: 30px 22px 56px; }
+
+  /* ---------- 顶栏 ---------- */
+  .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; }
+
+  .brand { display: flex; align-items: center; gap: 14px; }
+
+  .logo {
+    width: 46px; height: 46px; border-radius: 13px; flex: none;
+    background: linear-gradient(140deg, #5b6bff 0%, #4450c8 100%);
+    box-shadow: 0 10px 22px -10px rgba(76, 91, 212, .65), inset 0 1px 0 rgba(255,255,255,.25);
+    display: grid; place-items: center;
+  }
+
+  h1 { font-size: 19px; font-weight: 700; margin: 0 0 3px; letter-spacing: .2px; }
+  .sub { margin: 0; color: var(--ink-2); font-size: 12.5px; }
+
+  .env { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 600; padding: 5px 10px 5px 9px;
+    border-radius: 999px; border: 1px solid var(--line);
+    background: #fff; color: var(--ink-2); white-space: nowrap;
+  }
+  .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
+  .chip.ok { color: #0b7a56; border-color: #c8ecdd; background: #f2fbf7; }
+  .chip.ok .dot { background: #12b57e; box-shadow: 0 0 0 3px rgba(18, 181, 126, .16); }
+  .chip.bad { color: var(--bad); border-color: #f6cfcb; background: #fff5f4; }
+  .chip.bad .dot { background: var(--bad); }
+
+  /* ---------- 提示横幅 ---------- */
+  .banner {
+    margin-bottom: 14px; padding: 11px 14px; border-radius: 12px;
+    background: var(--bad-bg); border: 1px solid #f6cfcb; color: #a32218;
+    font-size: 12.5px; font-weight: 600;
+  }
+  .hidden { display: none !important; }
+
+  /* ---------- 卡片 ---------- */
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+    padding: 24px 24px 22px; margin-bottom: 18px;
+  }
+
+  .lbl {
+    display: flex; align-items: baseline; gap: 6px;
+    font-size: 12px; font-weight: 700; letter-spacing: .6px;
+    color: var(--ink-2); margin-bottom: 9px;
+  }
+  .lbl small { font-weight: 500; letter-spacing: 0; color: var(--ink-3); font-size: 11.5px; }
+
+  .hint { margin-top: 7px; font-size: 11.5px; color: var(--ink-3); }
+
+  /* 第一行：数量 + 网址 */
+  .row-2 { display: flex; gap: 26px; align-items: flex-start; margin-bottom: 22px; }
+  .row-2 .field { min-width: 0; }
+  .grow { flex: 1; }
+
+  .stepper {
+    display: inline-flex; align-items: stretch;
+    border: 1px solid var(--line); border-radius: 13px; background: #fbfcff;
+    overflow: hidden; height: 54px;
+  }
+  .stepper button {
+    width: 44px; border: 0; background: transparent; cursor: pointer;
+    font-size: 20px; color: var(--ink-2); transition: background .15s, color .15s;
+    display: grid; place-items: center; padding: 0; font-family: var(--sans);
+  }
+  .stepper button:hover { background: var(--accent-soft); color: var(--accent); }
+  .stepper button:active { background: #e3e7ff; }
+  .stepper button:disabled { opacity: .35; cursor: default; background: transparent; color: var(--ink-2); }
+  .num { display: flex; align-items: baseline; justify-content: center; gap: 6px; min-width: 128px; padding: 0 6px; }
+  .num b { font-size: 26px; font-weight: 800; letter-spacing: -.5px; font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1; }
+  .num span { font-size: 12px; color: var(--ink-3); }
+
+  .presets { display: flex; gap: 6px; margin-top: 10px; }
+  .preset {
+    border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+    font-size: 12px; font-weight: 600; border-radius: 8px; padding: 3px 9px; cursor: pointer;
+    font-family: var(--sans); transition: all .15s;
+  }
+  .preset:hover { border-color: #c9cff5; color: var(--accent); }
+  .preset.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  .input-wrap {
+    display: flex; align-items: center; gap: 10px;
+    height: 54px; padding: 0 14px;
+    border: 1px solid var(--line); border-radius: 13px; background: #fbfcff;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+  }
+  .input-wrap:focus-within { border-color: #8f9bf0; box-shadow: 0 0 0 4px rgba(76, 91, 212, .12); background: #fff; }
+  .input-wrap svg { flex: none; color: var(--ink-3); }
+  .input-wrap input {
+    flex: 1; border: 0; outline: 0; background: transparent;
+    font-size: 15px; font-weight: 600; color: var(--ink); font-family: var(--sans); min-width: 0;
+  }
+  .input-wrap input::placeholder { color: #b4bac9; font-weight: 500; }
+
+  /* 会话模式 */
+  .field-block { margin-bottom: 22px; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .mode { position: relative; cursor: pointer; display: block; }
+  .mode input { position: absolute; opacity: 0; pointer-events: none; }
+  .mode-body {
+    border: 1.5px solid var(--line); border-radius: 14px; padding: 13px 15px 12px;
+    background: #fff; transition: all .16s; height: 100%;
+  }
+  .mode:hover .mode-body { border-color: #c7cdf6; }
+  .mode input:checked + .mode-body {
+    border-color: var(--accent); background: var(--accent-soft);
+    box-shadow: 0 0 0 3px rgba(76, 91, 212, .12);
+  }
+  .mode input:focus-visible + .mode-body { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .mode-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .mode-title::before {
+    content: ""; width: 15px; height: 15px; border-radius: 50%; flex: none;
+    border: 1.5px solid #c2c8da; background: #fff; transition: all .15s;
+  }
+  .mode input:checked + .mode-body .mode-title::before {
+    border-color: var(--accent); background: var(--accent);
+    box-shadow: inset 0 0 0 3.5px #fff;
+  }
+  .mode-desc { font-size: 12px; color: var(--ink-2); padding-left: 23px; line-height: 1.55; }
+  code.flag {
+    font-family: var(--mono); font-size: 11px; color: #3f4bb5; background: rgba(76, 91, 212, .1);
+    padding: 1px 5px; border-radius: 5px; white-space: nowrap;
+  }
+  .tag {
+    font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+    background: #e9ecf5; color: var(--ink-2); letter-spacing: .2px;
+  }
+  .tag.rec { background: #e3f7ee; color: #0b7a56; }
+
+  /* 选项行 */
+  .opts { display: flex; gap: 22px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 24px; }
+  .opt { display: flex; flex-direction: column; min-width: 0; }
+
+  select, .opt input[type="text"] {
+    height: 42px; border: 1px solid var(--line); border-radius: 11px;
+    background: #fbfcff; color: var(--ink); font-family: var(--sans);
+    font-size: 13.5px; font-weight: 600; padding: 0 12px; outline: 0;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  select {
+    appearance: none; -webkit-appearance: none; padding-right: 34px; cursor: pointer; min-width: 178px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238f96aa' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 12px center;
+  }
+  select:focus, .opt input[type="text"]:focus { border-color: #8f9bf0; box-shadow: 0 0 0 4px rgba(76, 91, 212, .12); background-color: #fff; }
+  .opt input[type="text"] { width: 128px; font-variant-numeric: tabular-nums; }
+  select option:disabled { color: #b4bac9; }
+
+  /* 开关 */
+  .switch { display: inline-flex; align-items: center; gap: 9px; height: 42px; cursor: pointer; user-select: none; }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .track {
+    width: 40px; height: 23px; border-radius: 999px; background: #d9ddeb; position: relative;
+    transition: background .18s; flex: none;
+  }
+  .track::after {
+    content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 18px; height: 18px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(20, 24, 40, .28); transition: transform .18s;
+  }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(17px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .switch-text { font-size: 13px; font-weight: 600; color: var(--ink); }
+
+  /* 主按钮 */
+  .cta {
+    width: 100%; height: 54px; border: 0; border-radius: 14px; cursor: pointer;
+    background: linear-gradient(135deg, #5c6bff 0%, #4653cc 100%);
+    color: #fff; font-family: var(--sans); font-size: 15.5px; font-weight: 700; letter-spacing: .3px;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    box-shadow: 0 12px 26px -12px rgba(76, 91, 212, .75), inset 0 1px 0 rgba(255, 255, 255, .22);
+    transition: transform .12s, box-shadow .15s, filter .15s;
+  }
+  .cta:hover { filter: brightness(1.05); }
+  .cta:active { transform: translateY(1px); }
+  .cta:focus-visible { outline: 3px solid rgba(76, 91, 212, .45); outline-offset: 2px; }
+  .cta:disabled { cursor: default; filter: none; opacity: .82; transform: none; }
+  .cta .arrow { transition: transform .18s; display: inline-flex; }
+  .cta:hover:not(:disabled) .arrow { transform: translateX(3px); }
+  .spinner {
+    width: 17px; height: 17px; border-radius: 50%; flex: none;
+    border: 2.5px solid rgba(255, 255, 255, .35); border-top-color: #fff;
+    animation: spin .8s linear infinite; display: none;
+  }
+  .cta.loading .spinner { display: inline-block; }
+  .cta.loading .arrow { display: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 次级操作 */
+  .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .ghost {
+    border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+    font-family: var(--sans); font-size: 12.5px; font-weight: 600;
+    padding: 8px 14px; border-radius: 10px; cursor: pointer; transition: all .15s;
+  }
+  .ghost:hover { border-color: #cdd3f3; color: var(--accent); background: #fafbff; }
+  .ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .session-info { margin-left: auto; font-size: 11.5px; color: var(--ink-3); text-align: right; }
+  .session-info b { color: var(--ink-2); font-weight: 600; }
+
+  /* ---------- 结果区 ---------- */
+  .result-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+  .result-head h2 { font-size: 14px; font-weight: 700; margin: 0; letter-spacing: .3px; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12px; font-weight: 700; padding: 4px 11px; border-radius: 999px;
+    background: #f1f3f9; color: var(--ink-2);
+  }
+  .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .badge.idle { background: #f1f3f9; color: var(--ink-2); }
+  .badge.running { background: var(--accent-soft); color: var(--accent); }
+  .badge.running::before { animation: pulse 1s ease-in-out infinite; }
+  .badge.ok { background: var(--ok-bg); color: #0b7a56; }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad); }
+  @keyframes pulse { 50% { opacity: .25; } }
+
+  .term {
+    background: #11162b; border-radius: 13px; overflow: hidden;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+  }
+  .term-bar {
+    display: flex; align-items: center; gap: 6px; padding: 9px 14px;
+    background: rgba(255, 255, 255, .04); border-bottom: 1px solid rgba(255, 255, 255, .06);
+  }
+  .term-bar i { width: 9px; height: 9px; border-radius: 50%; display: block; }
+  .term-bar i:nth-child(1) { background: #ff5f57; }
+  .term-bar i:nth-child(2) { background: #febc2e; }
+  .term-bar i:nth-child(3) { background: #28c840; }
+  .term-title { margin-left: 6px; font-size: 11px; color: #7f87a8; font-family: var(--mono); letter-spacing: .4px; }
+
+  .cmdline {
+    padding: 13px 16px 4px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
+    color: #e6eaff; word-break: break-all;
+  }
+  .cmdline .prompt { color: #7ee0a8; user-select: none; margin-right: 6px; }
+  .cmdline.placeholder { color: #6f78a0; }
+
+  .log {
+    margin: 0; padding: 8px 16px 15px; font-family: var(--mono); font-size: 12.5px;
+    color: #aeb6d8; white-space: pre-wrap; word-break: break-word; line-height: 1.65;
+    max-height: 240px; overflow: auto;
+  }
+  .log.err { color: #ffb3ad; }
+
+  /* ---------- 页脚提示 ---------- */
+  .tips { margin-top: 22px; padding: 0 4px; }
+  .tips h3 { font-size: 12px; font-weight: 700; color: var(--ink-2); letter-spacing: .6px; margin: 0 0 8px; }
+  .tips ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+  .tips li {
+    position: relative; padding-left: 15px; font-size: 12px; color: var(--ink-3); line-height: 1.6;
+  }
+  .tips li::before {
+    content: ""; position: absolute; left: 2px; top: 8px; width: 5px; height: 5px;
+    border-radius: 50%; background: #c2c8da;
+  }
+  .tips b { color: var(--ink-2); font-weight: 600; }
+  .tips code {
+    font-family: var(--mono); font-size: 11.5px; background: #e9ecf5; color: var(--ink-2);
+    padding: 1px 5px; border-radius: 5px;
+  }
+
+  /* ---------- 退出页 ---------- */
+  .bye {
+    max-width: 420px; margin: 16vh auto 0; text-align: center; padding: 40px 30px;
+    background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  }
+  .bye h2 { margin: 14px 0 6px; font-size: 17px; }
+  .bye p { margin: 0; color: var(--ink-2); font-size: 13px; }
+
+  @media (max-width: 680px) {
+    .row-2 { flex-direction: column; gap: 18px; }
+    .modes { grid-template-columns: 1fr; }
+    .opts { gap: 16px; }
+    .session-info { margin-left: 0; text-align: left; width: 100%; }
+    .card { padding: 20px 18px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <rect x="7" y="3" width="14" height="10" rx="2.5" stroke="#fff" stroke-opacity=".55" stroke-width="1.6"/>
+          <rect x="3" y="8" width="14" height="10" rx="2.5" fill="#4c5bd4" stroke="#fff" stroke-width="1.6"/>
+          <path d="M6.5 12.5h7M6.5 15h4.5" stroke="#fff" stroke-opacity=".75" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Chrome 多开 · 隔离控制台</h1>
+        <p class="sub">每个窗口独立 user-data-dir，Cookie / localStorage / 登录态互不共享</p>
+      </div>
+    </div>
+    <div class="env" id="env"></div>
+  </header>
+
+  <div class="banner hidden" id="banner">本地服务已断开 —— 请重新双击 start.bat 启动工具</div>
+
+  <!-- 设置卡片 -->
+  <section class="card">
+    <div class="row-2">
+      <div class="field">
+        <label class="lbl">窗口数量</label>
+        <div class="stepper">
+          <button id="minus" type="button" aria-label="减少窗口数">−</button>
+          <div class="num"><b id="countNum">4</b><span>个独立窗口</span></div>
+          <button id="plus" type="button" aria-label="增加窗口数">＋</button>
+        </div>
+        <div class="presets" id="presets"></div>
+      </div>
+
+      <div class="field grow">
+        <label class="lbl" for="url">目标网址 <small>每个窗口都打开它</small></label>
+        <div class="input-wrap">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.4 4 5.6 4 9s-1.4 6.6-4 9c-2.6-2.4-4-5.6-4-9s1.4-6.6 4-9z"/>
+          </svg>
+          <input id="url" type="text" spellcheck="false" autocomplete="off" placeholder="https://example.com">
+        </div>
+        <div class="hint">可省略协议，例如 baidu.com 会自动补全为 http://</div>
+      </div>
+    </div>
+
+    <div class="field-block">
+      <label class="lbl">会话模式</label>
+      <div class="modes">
+        <label class="mode">
+          <input type="radio" name="mode" id="modeFresh" value="fresh" checked>
+          <div class="mode-body">
+            <div class="mode-title">全新无痕 <span class="tag rec">推荐</span></div>
+            <div class="mode-desc">无痕模式 <code class="flag">--incognito</code>，每批独立目录、每次都是全新身份，关窗不留痕迹</div>
+          </div>
+        </label>
+        <label class="mode">
+          <input type="radio" name="mode" id="modePersist" value="persist">
+          <div class="mode-body">
+            <div class="mode-title">保留登录态 <span class="tag">多账号复用</span></div>
+            <div class="mode-desc">复用固定会话目录 <code class="flag">--persist</code>，关窗后登录态仍保留，可随时追加新窗口</div>
+          </div>
+        </label>
+      </div>
+    </div>
+
+    <div class="opts">
+      <div class="opt">
+        <label class="lbl" for="browser">浏览器</label>
+        <select id="browser"></select>
+      </div>
+      <div class="opt">
+        <label class="lbl">窗口平铺</label>
+        <label class="switch">
+          <input type="checkbox" id="tile" checked>
+          <span class="track"></span>
+          <span class="switch-text" id="tileText">自动排成网格</span>
+        </label>
+      </div>
+      <div class="opt">
+        <label class="lbl" for="screen">平铺分辨率 <small>自动检测</small></label>
+        <input id="screen" type="text" spellcheck="false" autocomplete="off">
+      </div>
+    </div>
+
+    <button id="launch" class="cta" type="button">
+      <span class="spinner" aria-hidden="true"></span>
+      <span class="cta-label" id="ctaLabel">启动 4 个隔离窗口</span>
+      <span class="arrow" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+      </span>
+    </button>
+
+    <div class="actions">
+      <button id="clean" class="ghost" type="button">清理临时会话目录</button>
+      <button id="quit" class="ghost" type="button">退出工具</button>
+      <span class="session-info" id="sessionInfo"></span>
+    </div>
+  </section>
+
+  <!-- 结果卡片 -->
+  <section class="card result">
+    <div class="result-head">
+      <h2>运行结果</h2>
+      <span id="badge" class="badge idle">待命</span>
+    </div>
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span class="term-title">alterego · ego</span></div>
+      <div class="cmdline placeholder" id="cmdline"><span class="prompt">$</span><span id="cmdtext">等待启动…</span></div>
+      <pre class="log" id="log">还没有运行记录。设置好参数后，点击上方「启动」按钮。</pre>
+    </div>
+  </section>
+
+  <footer class="tips">
+    <h3>使用须知</h3>
+    <ul>
+      <li><b>数据隔离原理：</b>每个窗口使用独立的 <code>--user-data-dir</code>，再叠加无痕模式，Cookie、localStorage、IndexedDB、缓存、登录态互不共享，彼此看不到对方的会话。</li>
+      <li><b>随时可以追加窗口：</b>两种模式都不需要先关掉已有窗口，已有窗口开着时直接再点「启动」，新窗口会自动拿到独立会话目录，与已有窗口互不干扰。</li>
+      <li><b>全新无痕模式</b>每批启动都会新建独立的临时目录，每次都是全新身份，关窗不留痕迹。</li>
+      <li><b>保留登录态模式</b>使用固定目录 <code>%LOCALAPPDATA%\ChromeIsolator\persist\session-N</code>：关窗后（即使进程还在后台驻留）重开会复用原槽位，仍是原来的账号；窗口开着时再点「启动」会自动追加到下一个空闲槽位，不会挤进已有会话。</li>
+      <li>窗口关闭后会话目录不会自动删除，可点「清理临时会话目录」回收空间（建议先关闭这些窗口）。</li>
+    </ul>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var els = {
+    env: $("env"), banner: $("banner"), minus: $("minus"), plus: $("plus"), countNum: $("countNum"),
+    presets: $("presets"), url: $("url"), modeFresh: $("modeFresh"), modePersist: $("modePersist"),
+    browser: $("browser"), tile: $("tile"), tileText: $("tileText"), screen: $("screen"),
+    launch: $("launch"), ctaLabel: $("ctaLabel"), clean: $("clean"), quit: $("quit"),
+    sessionInfo: $("sessionInfo"), badge: $("badge"), cmdline: $("cmdline"), cmdtext: $("cmdtext"), log: $("log")
+  };
+
+  var LS_KEY = "chrome-isolator:v1";
+  var cfg = {
+    count: 4,
+    url: "https://example.com",
+    browser: "chrome",
+    persist: false,
+    tile: true,
+    screen: "",
+    screenEdited: false
+  };
+  try {
+    var saved = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+    Object.keys(cfg).forEach(function (k) { if (saved[k] !== undefined) cfg[k] = saved[k]; });
+  } catch (e) {}
+  cfg.count = Math.min(12, Math.max(1, parseInt(cfg.count, 10) || 4));
+
+  var PRESETS = [2, 3, 4, 6, 9, 12];
+  var busy = false;
+  var quitting = false;
+
+  function saveCfg() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
+
+  function post(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json(); });
+  }
+
+  /* ---------------- 渲染 ---------------- */
+  function renderCount() {
+    els.countNum.textContent = cfg.count;
+    els.minus.disabled = cfg.count <= 1;
+    els.plus.disabled = cfg.count >= 12;
+    var label = busy ? "正在启动…" : "启动 " + cfg.count + " 个隔离窗口";
+    els.ctaLabel.textContent = label;
+    Array.prototype.forEach.call(els.presets.children, function (b) {
+      b.classList.toggle("active", parseInt(b.dataset.n, 10) === cfg.count);
+    });
+  }
+
+  function renderPresets() {
+    els.presets.innerHTML = "";
+    PRESETS.forEach(function (n) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "preset";
+      b.dataset.n = n;
+      b.textContent = n;
+      b.addEventListener("click", function () { cfg.count = n; saveCfg(); renderCount(); });
+      els.presets.appendChild(b);
+    });
+  }
+
+  function setBadge(kind, text) {
+    els.badge.className = "badge " + kind;
+    els.badge.textContent = text;
+  }
+
+  function showTerm(command, output, isErr) {
+    els.cmdline.classList.remove("placeholder");
+    els.cmdtext.textContent = command || "—";
+    els.log.textContent = output || "（无输出）";
+    els.log.className = "log" + (isErr ? " err" : "");
+  }
+
+  /* ---------------- 环境信息 ---------------- */
+  function renderEnv(info) {
+    var chips = [];
+    if (info.egoOk) {
+      chips.push('<span class="chip ok"><span class="dot"></span>alterego 已就绪</span>');
+    } else {
+      chips.push('<span class="chip bad"><span class="dot"></span>未找到 alterego</span>');
+    }
+    if (info.nodeVersion) {
+      chips.push('<span class="chip ok"><span class="dot"></span>Node ' + esc(info.nodeVersion) + '</span>');
+    } else {
+      chips.push('<span class="chip bad"><span class="dot"></span>未找到 Node</span>');
+    }
+    var cur = info.browsers[cfg.browser] || info.browsers.chrome;
+    if (cur && cur.installed) {
+      chips.push('<span class="chip ok"><span class="dot"></span>' + esc(cur.label) + ' 可用</span>');
+    } else {
+      chips.push('<span class="chip bad"><span class="dot"></span>浏览器未安装</span>');
+    }
+    els.env.innerHTML = chips.join("");
+
+    // 浏览器下拉
+    var sel = els.browser;
+    sel.innerHTML = "";
+    info.browserNames.forEach(function (name) {
+      var b = info.browsers[name];
+      var opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = b.label + (b.installed ? "" : "（未安装）");
+      opt.disabled = !b.installed;
+      sel.appendChild(opt);
+    });
+    if (!(info.browsers[cfg.browser] && info.browsers[cfg.browser].installed)) {
+      var firstOk = info.browserNames.find(function (n) { return info.browsers[n].installed; });
+      if (firstOk) cfg.browser = firstOk;
+    }
+    sel.value = cfg.browser;
+
+    // 会话目录信息
+    var s = info.session;
+    if (s && s.exists && s.sessions > 0) {
+      els.sessionInfo.innerHTML = "会话目录 <b>" + s.sessions + "</b> 个 · <b>" + s.sizeMB + " MB</b>";
+      els.sessionInfo.title = s.root;
+    } else if (s) {
+      els.sessionInfo.innerHTML = "暂无会话目录";
+      els.sessionInfo.title = s.root;
+    }
+
+    // 平铺分辨率：优先用服务端检测到的真实主屏分辨率（用户未手动修改时）
+    if (!cfg.screenEdited && info.screen) {
+      els.screen.value = info.screen;
+      cfg.screen = info.screen;
+    }
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function refreshInfo() {
+    return fetch("/api/info").then(function (r) { return r.json(); }).then(renderEnv).catch(function () {});
+  }
+
+  /* ---------------- 启动 ---------------- */
+  function launch() {
+    if (busy) return;
+    var url = els.url.value.trim();
+    if (!url) {
+      els.url.focus();
+      showTerm("", "请先填写目标网址", true);
+      setBadge("bad", "缺少网址");
+      return;
+    }
+    var body = {
+      count: cfg.count,
+      url: url,
+      browser: cfg.browser,
+      persist: cfg.persist,
+      tile: cfg.tile,
+      screen: cfg.tile ? els.screen.value.trim() : ""
+    };
+
+    cfg.url = url; saveCfg();
+    busy = true;
+    els.launch.classList.add("loading");
+    els.launch.disabled = true;
+    renderCount();
+    setBadge("running", "正在启动…");
+
+    post("/api/launch", body).then(function (res) {
+      var out = res.output || "";
+      var isErr = !res.ok;
+      showTerm(res.command || "ego swarm …", out, isErr);
+      if (res.ok) {
+        var total = res.total || body.count;
+        var launched = res.launched || total;
+        setBadge("ok", "已启动 " + launched + " / " + total + " 个窗口");
+      } else if (res.launched > 0) {
+        setBadge("warn", "部分成功 " + res.launched + " / " + res.total);
+      } else {
+        setBadge("bad", "启动失败");
+      }
+      refreshInfo();
+    }).catch(function () {
+      showTerm("", "无法连接本地服务，请确认 start.bat 已运行", true);
+      setBadge("bad", "连接失败");
+    }).finally(function () {
+      busy = false;
+      els.launch.classList.remove("loading");
+      els.launch.disabled = false;
+      renderCount();
+    });
+  }
+
+  /* ---------------- 清理 ---------------- */
+  function clean() {
+    if (busy) return;
+    var ok = window.confirm("确定要清理临时会话目录吗？\n\n建议先关闭由本工具打开的所有窗口，否则被占用的文件可能删不掉。\n（保留登录态模式的账号数据也会被一并清除）");
+    if (!ok) return;
+    setBadge("running", "正在清理…");
+    post("/api/clean", {}).then(function (res) {
+      showTerm(res.command || "ego clean", res.output || "", !res.ok);
+      setBadge(res.ok ? "ok" : "bad", res.ok ? "已清理临时会话目录" : "清理失败");
+      refreshInfo();
+    }).catch(function () {
+      setBadge("bad", "连接失败");
+    });
+  }
+
+  /* ---------------- 退出 ---------------- */
+  function quit() {
+    if (!window.confirm("退出工具后将关闭本地服务，确定退出吗？")) return;
+    quitting = true;
+    post("/api/shutdown", {}).catch(function () {}).finally(function () {
+      document.body.innerHTML =
+        '<div class="bye">' +
+        '<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#4c5bd4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+        '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>' +
+        '<h2>工具已退出</h2><p>本地服务已停止，可以关闭这个标签页了。<br>需要时再次双击 <b>start.bat</b> 即可重新打开。</p></div>';
+    });
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+  els.minus.addEventListener("click", function () {
+    if (cfg.count > 1) { cfg.count--; saveCfg(); renderCount(); }
+  });
+  els.plus.addEventListener("click", function () {
+    if (cfg.count < 12) { cfg.count++; saveCfg(); renderCount(); }
+  });
+  els.url.addEventListener("input", function () { cfg.url = els.url.value; saveCfg(); });
+  els.url.addEventListener("keydown", function (e) { if (e.key === "Enter") launch(); });
+  els.browser.addEventListener("change", function () { cfg.browser = els.browser.value; saveCfg(); refreshInfo(); });
+  els.tile.addEventListener("change", function () {
+    cfg.tile = els.tile.checked;
+    saveCfg();
+    els.tileText.textContent = cfg.tile ? "自动排成网格" : "不自动平铺";
+    els.screen.disabled = !cfg.tile;
+  });
+  els.screen.addEventListener("input", function () { cfg.screen = els.screen.value; cfg.screenEdited = true; saveCfg(); });
+  [els.modeFresh, els.modePersist].forEach(function (el) {
+    el.addEventListener("change", function () { cfg.persist = els.modePersist.checked; saveCfg(); });
+  });
+  els.launch.addEventListener("click", launch);
+  els.clean.addEventListener("click", clean);
+  els.quit.addEventListener("click", quit);
+
+  /* ---------------- 初始化 ---------------- */
+  renderPresets();
+  renderCount();
+  els.url.value = cfg.url;
+  els.tile.checked = cfg.tile;
+  els.tileText.textContent = cfg.tile ? "自动排成网格" : "不自动平铺";
+  els.screen.disabled = !cfg.tile;
+  (cfg.persist ? els.modePersist : els.modeFresh).checked = true;
+
+  // 自动检测主屏分辨率（仅当用户没手动改过）
+  if (!cfg.screenEdited || !cfg.screen) {
+    els.screen.value = window.screen.width + "x" + window.screen.height;
+    cfg.screen = els.screen.value;
+  } else {
+    els.screen.value = cfg.screen;
+  }
+
+  refreshInfo();
+
+  // 心跳：服务断开时提示
+  setInterval(function () {
+    if (quitting) return;
+    fetch("/api/ping").then(function () {
+      els.banner.classList.add("hidden");
+    }).catch(function () {
+      els.banner.classList.remove("hidden");
+    });
+  }, 15000);
+})();
+</script>
+</body>
+</html>
