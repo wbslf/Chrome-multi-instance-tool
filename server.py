@@ -379,6 +379,18 @@ def _norm_dir(p):
     return os.path.normcase(os.path.normpath(str(p))).rstrip("\\/")
 
 
+def _ps_exe():
+    """PowerShell 可执行文件路径：优先 PATH，其次系统绝对路径（防止被裁剪过的 PATH 找不到）。"""
+    exe = shutil.which("powershell")
+    if exe:
+        return exe
+    sysroot = os.environ.get("SystemRoot") or r"C:\Windows"
+    p = os.path.join(sysroot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    if os.path.isfile(p):
+        return p
+    return "powershell"
+
+
 def used_user_data_dirs():
     """返回当前仍被占用的 --user-data-dir 集合（小写归一化路径）。检测失败返回空集合。"""
     if os.name != "nt":
@@ -387,7 +399,7 @@ def used_user_data_dirs():
         "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--user-data-dir*' } "
         "| ForEach-Object { $_.CommandLine }"
     )
-    r = _run(["powershell", "-NoProfile", "-Command", ps], timeout=25)
+    r = _run([_ps_exe(), "-NoProfile", "-Command", ps], timeout=25)
     used = set()
     if r.returncode == 0:
         for line in (r.stdout or "").splitlines():
@@ -413,8 +425,9 @@ def persist_open_slots():
         "| Where-Object { $w -contains $_.ProcessId } "
         "| ForEach-Object { $_.CommandLine } }"
     )
-    r = _run(["powershell", "-NoProfile", "-Command", ps], timeout=25)
+    r = _run([_ps_exe(), "-NoProfile", "-Command", ps], timeout=25)
     if r.returncode != 0:
+        log(f"persist_open_slots failed: rc={r.returncode} err={(r.stderr or '')[:200]!r}")
         return None
     root = _norm_dir(PERSIST_ROOT)
     slots = set()
@@ -546,6 +559,7 @@ def launch_persist(count, url, browser, tile, screen_w, screen_h):
     open_slots = persist_open_slots()
     if open_slots is None:
         # 检测失败时退回保守策略：按进程占用判断
+        log("persist_open_slots unavailable -> fallback to process-occupied check")
         open_slots = {i for i in range(500) if _norm_dir(persist_session_dir(i)) in used}
     indices = []
     i = 0
@@ -553,6 +567,7 @@ def launch_persist(count, url, browser, tile, screen_w, screen_h):
         if i not in open_slots:
             indices.append(i)
         i += 1
+    log(f"slots: used={len(used)} open={sorted(open_slots)} -> allocate={indices}")
     if len(indices) < count:
         return {"ok": False, "command": "", "output": "可用会话序号不足", "exitCode": -1, "launched": 0, "total": 0}
 
@@ -585,8 +600,12 @@ def launch_persist(count, url, browser, tile, screen_w, screen_h):
     lines.append("")
     lines.append(f"{launched}/{count} windows launched")
     out = "\n".join(lines)
-    cmd = (f'{os.path.basename(exe)} --user-data-dir="{PERSIST_ROOT}\\session-<序号>" '
+    # 回显的命令用真实分配到的槽位，别再显示占位符
+    shown = indices[0] if indices else 0
+    cmd = (f'{os.path.basename(exe)} --user-data-dir="{persist_session_dir(shown)}" '
            f'--no-first-run --no-default-browser-check "{url}"')
+    if len(indices) > 1:
+        cmd += "   … 共 " + str(len(indices)) + " 个：" + " / ".join(f"session-{i}" for i in indices)
     return {
         "ok": launched == count,
         "command": cmd,
